@@ -3,9 +3,7 @@
 **Group:** Raphaël POUNGAVANON, Rémi KORDEK — ESILV A4, Financial Engineering (IF4)
 
 ## Problem statement
-Can a quantile-regression Machine Learning model forecast the 1-day 99 % Value at Risk
-of the S&P 500 more accurately than historical simulation, the industry-standard baseline —
-and does the gain come from the model or from the features?
+Historical simulation adapts slowly to volatility shocks and underestimates risk at the onset of crises. Can a quantile-regression model conditioned on current volatility correct this lag?
 
 ## Data
 - **S&P 500** (`^GSPC`) and **VIX** (`^VIX`), daily, January 2000 – November 2026, from Yahoo Finance (`yfinance`)
