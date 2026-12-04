@@ -22,7 +22,12 @@ notebooks/
   04_ml_models.ipynb          quantile regression models
   05_advanced_models.ipynb    ensemble and neural network
 results/          figures and metrics
-report/           final report
+report/
+  Step_1.md       topic and problem statement
+  Step_2.md       dataset description and justification
+  Step_3.md       machine learning problem definition
+  Step_4.md       baseline and evaluation strategy
+  final report
 ai_governance/    CONTRIBUTIONS.md, PROMPT_LOG.md, AI_AUDIT.md
 ```
 
@@ -40,11 +45,17 @@ ai_governance/    CONTRIBUTIONS.md, PROMPT_LOG.md, AI_AUDIT.md
 - **Chronological split** (train / validation / test), no shuffling
 - **Baseline:** historical simulation (250-day window)
 - **Models:** linear quantile regression, gradient boosting (quantile loss), neural network
-- **Evaluation:** pinball loss, violation rate, Kupiec and Christoffersen tests, Basel traffic light
+- **Evaluation:** pinball loss, violation rate, violation rate by market regime
 - **Reproducibility:** fixed random seed, relative paths, pinned dependencies
 
 ## Results
-*To be completed.*
+Baseline (historical simulation, 250-day window), test set 2020–2026:
+
+Pinball loss: 0.000605
+Violation rate: 1.96% (34 violations over 1,731 days), against a 1% target
+By regime: 1.54% in calm periods, 3.98% during the 2022 rate shock, 22.73% in March 2020
+
+See notebooks/03_baseline.ipynb and results/metrics/.
 
 ## AI governance
 Use of AI assistants is documented in `ai_governance/`.
