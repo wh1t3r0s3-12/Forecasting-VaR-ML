@@ -1,0 +1,5 @@
+;Pinball loss;Violation rate (%);Kupiec p;Kupiec;Christoffersen p;Independence;Joint p;Joint test;Basel worst zone;Days to react;Days to normalise
+Historical simulation (250d);0.000605;1.96;0.0004;Rejected;0.0003;Rejected;0.0;Rejected;Red;16;309
+Linear QR (All 9 features);0.000404;1.21;0.3884;Passed;0.2546;Passed;0.3602;Passed;Yellow;1;99
+Linear QR (VIX only);0.000406;1.16;0.526;Passed;0.2282;Passed;0.3957;Passed;Yellow;1;99
+Gradient Boosting (Quantile);0.000427;1.62;0.0178;Rejected;0.0821;Passed;0.0133;Rejected;Red;1;88

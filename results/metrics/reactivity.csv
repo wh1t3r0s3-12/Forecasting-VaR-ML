@@ -1,0 +1,5 @@
+;Pre-crisis VaR (21 Feb);Peak VaR (%);Peak date;Days to reach -5%;Days back above -3%
+Historical simulation (250d);-2.54;-6.64;2020-03-19;16;309
+Linear QR (All 9 features);-2.52;-13.75;2020-03-16;1;99
+Linear QR (VIX only);-2.59;-13.83;2020-03-16;1;99
+Gradient Boosting (Quantile);-2.56;-8.87;2020-03-13;1;88

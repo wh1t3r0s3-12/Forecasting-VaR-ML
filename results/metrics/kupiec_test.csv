@@ -1,0 +1,5 @@
+;violations;rate (%);LR_uc;p-value
+Historical simulation (250d);34.0;1.96;12.688;0.0004
+Linear QR (All 9 features);21.0;1.21;0.744;0.3884
+Linear QR (VIX only);20.0;1.16;0.402;0.526
+Gradient Boosting (Quantile);28.0;1.62;5.618;0.0178

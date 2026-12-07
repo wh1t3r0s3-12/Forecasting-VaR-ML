@@ -1,0 +1,5 @@
+;n01;n11;pi01 (%);pi11 (%);LR_ind;p_ind;LR_cc;p_cc
+Historical simulation (250d);29.0;5.0;1.71;15.15;12.941;0.0003;25.629;0.0
+Linear QR (All 9 features);20.0;1.0;1.17;4.76;1.298;0.2546;2.042;0.3602
+Linear QR (VIX only);19.0;1.0;1.11;5.0;1.452;0.2282;1.854;0.3957
+Gradient Boosting (Quantile);26.0;2.0;1.53;7.14;3.023;0.0821;8.641;0.0133
