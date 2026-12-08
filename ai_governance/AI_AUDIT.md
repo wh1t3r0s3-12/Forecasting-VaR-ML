@@ -64,36 +64,61 @@ The AI mixed the two competing financial conventions for VaR (positive loss thre
 
 ---
 
-## Flaw 4 — Look-Ahead Bias & Truncated COVID Window on Historical Baseline (`03_baseline.ipynb`) *(To be validated/adjusted by Rémi)*
+## Flaw 4 — AI-Supplied Figures With No Traceable Source (`02_eda_processing.ipynb`, `report/Step_3.md`)
 
 * **Caught & Fixed By:** Rémi KORDEK
-* **Affected Files:** `notebooks/03_baseline.ipynb`, `notebooks/04_ml_models.ipynb`
-* **Severity:** Critical (Look-Ahead Bias & Evaluation Distortion)
+* **Affected Files:** `report/Step_3.md`, `notebooks/02_eda_processing.ipynb`
+* **Severity:** High (Scientific Integrity & Citation Traceability)
 
 ### What Happened / AI Flaw
-The initial baseline code computed `df_test["r"].rolling(250).quantile(0.01)` directly on the `2020–2026` test slice without `.shift(1)`.
+While drafting the feature-justification paragraph of `Step_3.md`, the assistant supplied
+precise statistics to support our volatility features: autocorrelations of `|r|` at several
+lags, a correlation of `0.656` between `vol_20` and realised volatility over the following
+20 days, and `0.486` between `vol_20` and `|r|` the next day. None of these numbers appeared
+anywhere in our notebooks — `02_eda_processing.ipynb` plots autocorrelograms but never prints
+their values.
 
 ### Root-Cause Analysis
-Omitting `.shift(1)` leaked day-$t$ returns into day-$t$'s morning VaR forecast, and applying `.rolling(250)` *after* slicing `2020–2026` turned all of 2020 into `NaN`, erasing the March 2020 COVID crash from evaluation.
+1. The figures were computed by the assistant in its own environment, not in ours, so they
+   were unverifiable from our deliverables and could not be defended at the oral.
+2. Checking the claim already written in `02_eda_processing.ipynb` — that the autocorrelation
+   of `|r|` stays "around 0.3, even after 40 days" — showed it was an eyeball reading of the
+   chart that overstates the long-lag value.
 
 ### Verified Fix
-* Computed `df["r"].rolling(250).quantile(ALPHA).shift(1)` on the full historical series before slicing `.loc["2020":].loc[y_test.index]`.
-* **Verification:** All 1,731 test days (`2020-01-02` to `2026-11-19`) are retained with zero `NaN` values and strict causal alignment.
+* Refused to cite any figure not produced by our own code, and rewrote the `Step_3.md`
+  justification qualitatively: the autocorrelogram shows `|r|` remaining clearly
+  autocorrelated over several tens of days while that of `r` is flat.
+* **Verification:** Every number kept in `Step_3.md` and `Step_4.md` can be traced back to a
+  cell output or a file in `results/metrics/`.
 
 ---
 
-## Flaw 5 — `NaN` Log-Likelihood Edge Case in Christoffersen Backtest (`05_advanced_models.ipynb`) *(To be validated/adjusted by Rémi)*
+## Flaw 5 — Non-Reproducible Gradient Boosting Results Across Machines (`04_ml_models.ipynb`)
 
 * **Caught & Fixed By:** Rémi KORDEK
-* **Affected File:** `notebooks/05_advanced_models.ipynb`
-* **Severity:** High (Statistical Computation Bug)
+* **Affected Files:** `notebooks/04_ml_models.ipynb`, `notebooks/05_advanced_models.ipynb`, `requirements.txt`
+* **Severity:** Critical (Reproducibility)
 
 ### What Happened / AI Flaw
-The initial AI implementation of Christoffersen's (1998) independence test evaluated `n11 * np.log(pi11)` directly without guarding zero-probability transitions.
+After re-running `04_ml_models.ipynb` locally to export the daily VaR predictions needed by
+notebook 05, the violation matrix returned `34, 21, 20, 27` while the committed
+`ml_models.csv` reported `34, 21, 20, 28`. Only the Gradient Boosting model differed.
 
 ### Root-Cause Analysis
-Whenever a model produces zero consecutive violations (`n11 == 0`, so `pi11 == 0.0`), NumPy evaluates `0 * np.log(0.0)` as `0 * -inf = NaN`, silently breaking `LR_ind`, `LR_cc`, and their $\chi^2$ p-values.
+1. `random_state = 42` guarantees reproducibility within one environment, not across
+   environments: a different scikit-learn version can fit a slightly different tree.
+2. The three other models are deterministic — an empirical rolling quantile and two convex
+   quantile-regression programs with a unique solution — which is why they matched exactly
+   and isolated the cause to the estimator rather than to the data or the split.
+3. `requirements.txt` listed no versions, although the `README.md` advertised pinned
+   dependencies under "Reproducibility". The same root cause had already produced byte-level
+   differences in `data/raw/*.csv` between our two machines earlier in the project.
 
 ### Verified Fix
-* Added a `safe_log(z)` helper (`np.log(z) if z > 0 else 0.0`) inside `christoffersen()` and explicitly enforced negative-return breach detection (`violations = var_cols.gt(realised, axis=0)`).
-* **Verification:** Cross-checked violation totals (`34, 21, 20, 28`) against `results/metrics/ml_models.csv` (100% match) and verified finite statistics/p-values across all 4 models in `results/metrics/final_summary.csv`.
+* Aligned both environments on `scikit-learn==1.9.1`, restarted the kernel and re-ran
+  notebooks 04 and 05 in order.
+* Pinned every dependency with `pip freeze > requirements.txt`.
+* **Verification:** The violation counts returned `34, 21, 20, 28` on both machines, and the
+  downstream backtests were recomputed on the regenerated `var_predictions_test.csv`
+  (Gradient Boosting Kupiec p-value moving from `0.0305` to `0.0178`).

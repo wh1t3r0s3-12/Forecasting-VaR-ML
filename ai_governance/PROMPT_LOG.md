@@ -4,7 +4,7 @@
 **Group:** Raphaël POUNGAVANON & Rémi KORDEK — ESILV A4, Financial Engineering (IF4)  
 **AI Tools Used:** Generative AI assistants used as engineering and analytical accelerators (diagnosing data anomalies, clarifying statistical results, generating publication-ready charts, and scaffolding backtesting code under human verification).
 
-This log documents **5 high-stakes interactions** across the pipeline (minimum 1 entry per student), showing how initial bare prompts were refined into constrained prompts with explicit schemas, anti-leakage guardrails, and verification checks.
+This log documents **7 high-stakes interactions** across the pipeline (minimum 1 entry per student), showing how initial bare prompts were refined into constrained prompts with explicit schemas, anti-leakage guardrails, and verification checks.
 
 ---
 
@@ -74,38 +74,111 @@ This log documents **5 high-stakes interactions** across the pipeline (minimum 1
 
 ---
 
-## Entry 4 — Strict Chronological Split & 250-Day Historical Simulation Baseline (`03_baseline.ipynb`) *(To be validated/adjusted by Rémi)*
+## Entry 4 — Choosing the Evaluation Split (`03_baseline.ipynb`)
 
 * **Author:** Rémi KORDEK (Module 2 Owner)
-* **Pipeline Stage:** Evaluation protocol, chronological split, and regulatory baseline.
+* **Pipeline Stage:** Design of the chronological split before any baseline implementation.
 
-### Iteration 1 (Bare Prompt — Rejected)
-> *"Split dataset.csv 80/20 into train and test, compute a 250-day historical VaR baseline, and evaluate it."*
+### Iteration 1 (Bare Prompt — Initial Question)
+> *"We usually take an 80/20 train/test split. Is that the right choice here?"*
 
-### Iteration 2 (Constrained Prompt — Applied)
-> *"Design the evaluation split and baseline for 1-day 99% VaR ($\alpha = 0.01$) on `data/processed/dataset.csv` under these constraints:*
-> 1. *No random shuffling; use a date-based chronological split: Development = `2000–2019`, Test = `2020–2026` (1,731 days, containing both COVID-19 and the 2022 rate shock).*
-> 2. *Compute `df["r"].rolling(250).quantile(0.01).shift(1)` on the full series before slicing `.loc["2020":]` to enforce the 1-day lag and preserve early-2020 observations.*
-> 3. *Evaluate with mean pinball loss ($\alpha = 0.01$) and violation rate overall and across 5 market regimes."*
+**Why refined:** The answer showed that on a time series the split is a date, not a
+proportion: an 80/20 cut would start the test set in July 2021 and place the COVID crash
+inside the training data, making our own problem statement untestable.
+
+### Iteration 2 (Follow-up Question — Applied)
+> *"But if validation is 2016–2019, there are almost no events in that period. Doesn't that
+> make the tuned hyperparameters useless on a stress period?"*
 
 ### Outcome & Verification
-* Saved `results/metrics/baseline.csv` and `baseline_by_period.csv` (Pinball loss = `0.000605`, overall violation rate = `1.96%`, March 2020 = `22.73%`).
+* Rejected the 80/20 convention and set the cut-off at 2020: Development `2000–2019`
+  (4,971 days), Test `2020–2026` (1,731 days, containing both COVID-19 and the 2022 rate
+  shock), well above the 250 days required for regulatory backtesting.
+* Replaced the fixed validation block with a 5-fold `TimeSeriesSplit` over the whole
+  development set, so that hyperparameters are tuned across the 2008 crisis, the 2011
+  sovereign crisis and two calm regimes rather than on a single quiet window.
+* Documented the departure from the 80/20 convention in the notebook markdown.
 
 ---
 
-## Entry 5 — Regulatory Backtesting & Crisis Reactivity (`05_advanced_models.ipynb`) *(To be validated/adjusted by Rémi)*
+## Entry 5 — Verifying the Baseline Is Causal (`03_baseline.ipynb`)
 
-* **Author:** Rémi KORDEK (Module 4 Owner)
-* **Pipeline Stage:** Kupiec, Christoffersen, Basel traffic light, and reactivity metrics.
+* **Author:** Rémi KORDEK (Module 2 Owner)
+* **Pipeline Stage:** Historical simulation implementation and leakage control.
 
-### Iteration 1 (Bare Prompt — Rejected)
-> *"Write Python functions to run Kupiec and Christoffersen VaR backtests and Basel traffic light on var_predictions_test.csv."*
+### Iteration 1 (Bare Prompt — Initial Request)
+> *"Explain why `df["r"].rolling(250).quantile(0.01).shift(1)` is the historical simulation
+> baseline — what does each part do?"*
+
+**Why refined:** Before writing the markdown justification required by the project brief, I
+needed to be able to defend each operator rather than copy a one-liner, and to check that
+restricting the window to the test set would not silently distort the evaluation.
 
 ### Iteration 2 (Constrained Prompt — Applied)
-> *"Using `results/metrics/var_predictions_test.csv`, implement:*
-> 1. *Violation indicator `var_cols.gt(realised, axis=0)` verified against `04_ml_models.ipynb` counts (`34, 21, 20, 28`).*
-> 2. *Kupiec (1995) $LR_{uc} \sim \chi^2_1$ and Christoffersen (1998) $LR_{ind} \sim \chi^2_1$, $LR_{cc} \sim \chi^2_2$ with a `safe_log(z)` guard for zero transitions.*
-> 3. *Rolling 250-day Basel traffic-light zones (Green 0–4, Yellow 5–9, Red $\ge 10$) and crisis reactivity / post-crisis normalisation delays."*
+> *"Confirm two things about the construction: (1) that `.shift(1)` is what enforces the
+> morning-of-day-t information set (only data up to the close of t−1), and (2) that computing
+> the rolling window on the full series before slicing `.loc["2020":]` is not data leakage,
+> given that the January 2020 window only reads 2019."*
 
 ### Outcome & Verification
-* Confirmed both Linear QR models pass Kupiec ($p = 0.3884$ / $0.5260$), Christoffersen ($p = 0.2546$ / $0.2282$), and stay at `0.0%` Basel Red days (reacting in 1 day vs. 16 days for Historical Simulation), exported to `results/metrics/final_summary.csv`.
+* Verified that all 1,731 test days are retained (computing the window on the test slice
+  alone would have produced 250 `NaN` days and erased the March 2020 crash).
+* Cross-checked the first rows of (VaR, realised) by date before trusting any metric, and
+  obtained a pinball loss of `0.000605` and a violation rate of `1.96%` (34 violations).
+
+---
+
+## Entry 6 — Reading Results by Market Regime Rather Than on Average (`03_baseline.ipynb`)
+
+* **Author:** Rémi KORDEK (Module 2 Owner)
+* **Pipeline Stage:** Interpretation of the baseline evaluation.
+
+### Iteration 1 (Bare Prompt — Initial Question)
+> *"All these periods belong to the test set anyway. Why break the violation rate down
+> instead of reporting the overall figure?"*
+
+**Why refined:** The overall `1.96%` suggested a mildly optimistic but acceptable model,
+which does not answer a problem statement about behaviour during volatility shocks.
+
+### Iteration 2 (Constrained Prompt — Applied)
+> *"Decompose the violation rate over five periods defined by known market events (calm
+> 2023–2026, 2022 rate shock, COVID Feb–Apr 2020, March 2020), state explicitly whether
+> looking at test subsets is legitimate here, and flag any small-sample caveat."*
+
+### Outcome & Verification
+* Obtained `1.54%` in calm periods against `22.73%` in March 2020: the average was hiding
+  two opposite behaviours.
+* Confirmed the periods are defined by market events, not selected after seeing the results,
+  and that this decomposition is a reporting tool — never a model-selection criterion, which
+  would contaminate the test set.
+* Reported in the notebook that March 2020 holds only 22 days and 5 violations, so the
+  `22.73%` figure is uncertain, while the 62-day February–April window confirms the direction.
+
+---
+
+## Entry 7 — Building the Kupiec Test Step by Step (`05_advanced_models.ipynb`)
+
+* **Author:** Rémi KORDEK (Module 4 Owner)
+* **Pipeline Stage:** Regulatory backtesting implementation.
+
+### Iteration 1 (Bare Prompt — Initial Request)
+> *"Explain what the Kupiec test does before giving me any code — I don't know how to code
+> this."*
+
+**Why refined:** Pasting a backtesting function I could not explain would have been useless
+at the oral defense, and I needed to know the test's limitation before relying on it.
+
+### Iteration 2 (Constrained Prompt — Applied)
+> *"Build it in stages on one model first, so I can check each intermediate value: (1) n, x
+> and the observed rate, (2) the two log-likelihoods, (3) the LR statistic and its χ²(1)
+> p-value. Only once those match, wrap it into a function applied to all four models.
+> Also tell me whether this formula comes from a source you verified or from memory."*
+
+### Outcome & Verification
+* Verified the intermediate values on the baseline (`n = 1731`, `x = 34`, `p̂ = 0.0196`)
+  before generalising, and confirmed the function reproduced them exactly.
+* Established that the formula was given from memory, not from a fetched source, and checked
+  it against the backtesting review already cited in our bibliography (Zhang & Nadarajah,
+  2017) before using it; cited Kupiec (1995) as the primary reference in the notebook.
+* Noted the test's limitation in the markdown — it counts violations but ignores their
+  distribution over time — which motivated adding the Christoffersen (1998) test.
