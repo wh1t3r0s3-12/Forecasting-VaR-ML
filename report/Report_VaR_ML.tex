@@ -1,0 +1,361 @@
+% =====================================================================
+%  Final Project Report - Forecasting Value at Risk with Machine Learning
+%  Raphaël POUNGAVANON, Rémi KORDEK - ESILV A4 IF4
+%  Compile with pdfLaTeX (locally or on Overleaf) - 2 passes for refs
+% =====================================================================
+\documentclass[10.5pt,a4paper]{article}
+
+% ---------- Encoding & language ----------
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[english]{babel}
+\usepackage{lmodern}
+
+% ---------- Layout ----------
+\usepackage[a4paper,margin=2.0cm,bottom=2.2cm]{geometry}
+\usepackage{parskip}
+\setlength{\parskip}{5pt}
+\usepackage{microtype}
+
+% ---------- Tables, figures, colors, math ----------
+\usepackage{graphicx}
+\graphicspath{{../results/figures/}{figures/}{./}}
+\usepackage{float}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\setlist{nosep,leftmargin=1.5em,itemsep=3pt}
+\usepackage[table]{xcolor}
+\usepackage{amsmath,amssymb}
+\usepackage[most]{tcolorbox}
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf}
+
+% ---------- Section style ----------
+\usepackage{titlesec}
+\titleformat{\section}{\sffamily\large\bfseries}{\thesection.}{0.5em}{}[\vspace{-4pt}\rule{\linewidth}{0.4pt}]
+\titlespacing*{\section}{0pt}{14pt}{6pt}
+\titleformat{\subsection}{\sffamily\normalsize\bfseries}{\thesubsection}{0.5em}{}
+\titlespacing*{\subsection}{0pt}{10pt}{4pt}
+
+% ---------- Header / footer ----------
+\usepackage{fancyhdr}
+\usepackage{lastpage}
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0pt}
+\fancyfoot[L]{\footnotesize\color{gray} Forecasting Value at Risk with Machine Learning}
+\fancyfoot[R]{\footnotesize\color{gray} R. POUNGAVANON, R. KORDEK (ESILV A4 IF4) \quad|\quad Page \thepage\ of \pageref{LastPage}}
+
+% ---------- Links ----------
+\usepackage[colorlinks=true,linkcolor=black,citecolor=blue!60!black,urlcolor=blue!60!black]{hyperref}
+
+% ---------- Shortcuts ----------
+\newcommand{\code}[1]{\texttt{\small #1}}
+\newtcolorbox{questionbox}{colback=gray!8,colframe=black!80,boxrule=0pt,leftrule=3pt,
+  sharp corners,left=10pt,right=10pt,top=6pt,bottom=6pt,fontupper=\itshape}
+\newtcolorbox{takeawaybox}{colback=blue!4,colframe=blue!55!black,boxrule=0.4pt,leftrule=3pt,
+  sharp corners,left=10pt,right=10pt,top=6pt,bottom=6pt}
+
+% =====================================================================
+\begin{document}
+
+% ---------- Title Block ----------
+\thispagestyle{empty}
+\vspace*{0.4cm}
+{\sffamily\small\color{gray!75!black} ESILV A4 --- Financial Engineering (IF4) \hfill Machine Learning Project --- Final Report (December 2026)}\\[8pt]
+{\LARGE\bfseries Forecasting Value at Risk with Machine Learning}\\[4pt]
+{\large\sffamily\color{gray!40!black} Can a Quantile-Regression Model Conditioned on Current Volatility Correct the Lag of Historical Simulation?}\\[6pt]
+\rule{\linewidth}{1.4pt}\\[8pt]
+\textbf{Authors:} Raphaël POUNGAVANON, Rémi KORDEK \hfill \textbf{Major:} Financial Engineering (IF4)\\
+\textbf{Repository:} \code{notebooks/01\_data\_collecting.ipynb} to \code{05\_advanced\_models.ipynb} \hfill \textbf{Target:} 1-day 99\,\% VaR ($\alpha = 0.01$)
+
+\vspace{0.3cm}
+\begin{takeawaybox}
+\textbf{Executive Summary.} Banks largely rely on 250-day historical simulation to compute daily regulatory 99\,\% Value at Risk (VaR), yet rolling empirical quantiles react slowly when market volatility jumps. On daily S\&P~500 and VIX data from January 2000 to November 2026 (6,702 clean trading days; untouched 2020--2026 test set of 1,731 days covering both the COVID-19 crash and the 2022 rate shock), we compare 250-day historical simulation against L1-regularized Linear Quantile Regression (all 9 features and VIX-only) and Quantile Gradient Boosting. Historical simulation fails every regulatory backtest (pinball loss $0.000605$, violation rate $1.96\,\%$, Kupiec $p = 0.0004$, Christoffersen $p = 0.0003$, Basel Red zone with 11 violations, 16 days to react and 309 days to normalise). Linear Quantile Regression cuts pinball loss by \textbf{33\,\%} ($0.000404$--$0.000406$), brings violations to $1.16\,\%$--$1.21\,\%$, passes both Kupiec ($p = 0.39$--$0.53$) and Christoffersen ($p = 0.23$--$0.25$) tests, never enters the Basel Red zone, reacts in \textbf{1 day}, and normalises in \textbf{99 days}. By contrast, Quantile Gradient Boosting is rejected by Kupiec ($p = 0.0178$) and enters the Red zone because decision trees cannot extrapolate when crisis volatility exceeds training-set peaks. Feature ablation shows that forward-looking implied volatility (\code{VIX}, \code{VIX\_range}) carries almost the entire predictive signal.
+\end{takeawaybox}
+
+\tableofcontents
+\vspace{0.2cm}
+
+% =====================================================================
+\section{Business Scope and Problem Statement}
+
+Value at Risk (VaR) is the maximum loss a portfolio is expected to suffer over a given horizon at a given confidence level. At the 99\,\% level ($\alpha = 0.01$), the realised loss should exceed the VaR only one trading day out of one hundred. Under the Basel regulatory framework, banks must compute a 1-day 99\,\% VaR every morning, and their market-risk capital charge directly depends on this figure and on the number of backtesting violations observed over the past 250 trading days.
+
+To compute this VaR, banks predominantly rely on \textbf{historical simulation}, typically using a rolling window of 250 to 500 trading days (roughly 1 to 2 years). Historical simulation assumes that the recent past represents the immediate future. In practice, this creates two structural weaknesses:
+\begin{enumerate}
+  \item \textbf{Delayed crisis reaction:} When volatility jumps suddenly (e.g., March 2020), the 250-day window is still dominated by calm days, so the VaR underestimates risk and produces clusters of consecutive violations.
+  \item \textbf{Slow post-crisis normalisation:} Once the shock subsides, the extreme crash days remain inside the 250-day window for a full year, keeping the VaR artificially high and immobilising regulatory capital unnecessarily.
+\end{enumerate}
+
+Following Engle and Manganelli (2001, 2004), VaR can be estimated directly via quantile regression rather than modelling the full return distribution. However, recent literature (Petneházi, 2021; Chronopoulos et al., 2023; Qiu et al., 2024; Vo, 2026; Amjad et al., 2026) shows no consensus on whether complex machine learning models genuinely beat simpler quantile specifications once formal regulatory backtesting is applied. This leads directly to our research question:
+
+\begin{questionbox}
+``Historical simulation adapts slowly to volatility shocks and underestimates risk at the onset of crises. Can a quantile-regression model conditioned on current volatility correct this lag?''
+\end{questionbox}
+
+We break this problem into four concrete questions: (i) Does conditioning on current volatility reduce violation clustering at crisis onset? (ii) Does the model readjust downward faster after a shock? (iii) Which volatility indicator carries the main predictive signal (realised volatility, intraday range, or implied volatility VIX)? (iv) Given the exact same features, does a non-linear model (Gradient Boosting) outperform a linear quantile regression?
+
+Our quantitative targets are: reduce out-of-sample pinball loss by at least 5\,\% relative to the 250-day baseline ($0.000605$), keep the overall violation rate inside $[0.7\,\%, 1.5\,\%]$, pass Kupiec (1995) and Christoffersen (1998) backtests, and---above all---shrink the gap between calm and crisis violation rates.
+
+% =====================================================================
+\section{Problem Formalisation and Methods}
+
+\subsection{Machine Learning Formalisation}
+
+Our task is \textbf{supervised quantile regression} at quantile level $\alpha = 0.01$ on daily financial time-series features. It is not an ordinary regression: we do not predict the conditional mean of tomorrow's log-return $r_{t+1}$, because equity return direction is essentially unpredictable and a symmetric loss such as RMSE would optimise the wrong target. Instead, we estimate the conditional 1\,\% quantile:
+\[
+  \widehat{\mathrm{VaR}}_{t+1} = \hat{Q}_{0.01}(r_{t+1} \mid X_t) \in \mathbb{R}_{-},
+\]
+a continuous negative value representing the loss threshold that tomorrow's return should breach only 1\,\% of the time.
+
+All models are trained and evaluated using the asymmetric \textbf{pinball loss} (quantile loss):
+\[
+  L_\alpha(y, \hat{q}) = \max\big(\alpha\,(y - \hat{q}),\ (\alpha - 1)\,(y - \hat{q})\big).
+\]
+At $\alpha = 0.01$, an underestimated loss ($y < \hat{q}$, a VaR violation) is penalised $0.99 / 0.01 = 99$ times more heavily than an overestimated loss of the same magnitude, matching the asymmetric economic cost faced by a risk manager.
+
+\subsection{Algorithms Compared}
+
+\begin{enumerate}
+  \item \textbf{Baseline --- 250-Day Historical Simulation:} The empirical 1\,\% quantile of the previous 250 daily log-returns with a mandatory 1-day lag:
+  \[
+    \widehat{\mathrm{VaR}}^{\text{hist}}_{t+1} = \mathrm{Quantile}_{0.01}\big(r_{t-249}, \dots, r_t\big).
+  \]
+  We chose 250 days (rather than 500) because it is both the Basel regulatory minimum and the more reactive of the two standard windows. If even the 250-day window reacts too slowly, the limitation comes from historical simulation itself rather than from an overly long window.
+  \item \textbf{Linear Quantile Regression (\code{QuantileRegressor}):} Estimates $\hat{Q}_{0.01}(r_{t+1} \mid X_t) = \beta_0 + \beta^\top X_t$ by minimising the pinball loss plus an $L_1$ regularisation penalty $\lambda \|\beta\|_1$, solved via linear programming (\code{solver="highs"}). Because $L_1$ shrinks redundant correlated features to zero, it acts as an embedded feature selector. We evaluate both the full 9-feature model and a parsimonious \textbf{VIX-only} model (\code{VIX}, \code{VIX\_range}).
+  \item \textbf{Gradient Boosting Quantile Regression (\code{GradientBoostingRegressor}):} Fits an additive ensemble of shallow regression trees directly minimising the $\alpha = 0.01$ pinball loss (\code{loss="quantile"}). It can capture non-linear interactions between volatility indicators without feature scaling, but---as our results demonstrate---decision trees produce piecewise-constant predictions and \emph{cannot extrapolate} outside the range of volatility values observed in training.
+\end{enumerate}
+
+\subsection{Methodological Limitations of the Task}
+
+Forecasting a 1\,\% quantile poses a structural statistical challenge: extreme events are rare by definition (roughly 2.5 days per trading year). On a 5,000-day development set, only about 50 observations define the 1\,\% tail. Consequently, high-variance models easily overfit a handful of crash days, and formal independence tests such as Christoffersen's have limited statistical power when a good model records only one or two pairs of consecutive breaches. Furthermore, VaR only measures the \emph{frequency} of tail breaches, not the \emph{magnitude} of losses beyond the threshold (the motivation for Expected Shortfall under Basel~III).
+
+% =====================================================================
+\section{Methodology}
+
+\subsection{Data Description, Quality Checks and Exploration}
+
+We collect daily historical market data from Yahoo Finance via \code{yfinance} (\code{01\_data\_collecting.ipynb}) for the \textbf{S\&P~500} (\code{\textasciicircum GSPC}) and the \textbf{CBOE Volatility Index} (\code{\textasciicircum VIX}) from \textbf{January 3, 2000 to November 20, 2026}. A broad equity index is a realistic, diversified proxy for a bank's equity trading book at the regulatory 1-day horizon, and a 26-year span covers multiple major crises (2000--2002 dot-com bust, 2008 global financial crisis, 2011 Euro debt crisis, 2020 COVID-19 crash, and 2022 rate shock).
+
+In \code{02\_eda\_processing.ipynb}, we inspected raw data quality before constructing features:
+\begin{itemize}
+  \item \textbf{Missing values \& calendar alignment:} Raw S\&P~500 contained 6,763 trading days while VIX contained 6,765 days. Inspecting \code{vix.index.difference(sp.index)} revealed two US federal holidays (\code{2026-05-25} Memorial Day and \code{2026-09-07} Labor Day) where VIX had entries while the S\&P~500 was closed. Aligning both series via an \textbf{inner join} removed these two rows cleanly.
+  \item \textbf{Zero-volume artifacts:} VIX volume is always 0 because VIX is not a tradeable asset, so that column was dropped. On S\&P~500, \code{sp.describe()} revealed a minimum volume of 0---a Yahoo Finance feed glitch not caught by \code{isna()}. We replaced zeros with the previous day's volume (\code{replace(0, np.nan).ffill()}), raising the minimum volume to $3.56 \times 10^8$ without look-ahead bias.
+  \item \textbf{Outliers \& tail imbalance:} Extreme negative return days (e.g., 2008 and March 2020) are \emph{not} measurement errors; they are the exact market crashes our 1\,\% VaR model must learn to anticipate. We therefore preserved all genuine return extremes. By nature of $\alpha = 0.01$, tail events represent a 99:1 class imbalance, which is handled directly by the asymmetric pinball loss rather than resampling.
+\end{itemize}
+
+From adjusted closing prices $P_t$, we compute daily log-returns $r_t = \ln(P_t / P_{t-1})$ and define the target as tomorrow's return \code{target} $= r_{t+1}$ (\code{df["r"].shift(-1)}). After the 60-day rolling warm-up window, \code{data/processed/dataset.csv} contains \textbf{6,702 clean observations} (2000-03-29 to 2026-11-19) with zero missing values and 9 backward-looking features grouped into four families (Table~\ref{tab:features}).
+
+\begin{table}[H]
+\centering
+\small
+\rowcolors{2}{gray!6}{white}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright}p{2.3cm} >{\raggedright}p{3.0cm} >{\raggedright}p{3.9cm} X@{}}
+\toprule
+\textbf{Family} & \textbf{Features} & \textbf{Construction (at day $t$)} & \textbf{Economic Role} \\
+\midrule
+Returns & \code{r}, \code{r\_lag1}, \code{abs\_r} & $r_t$, $r_{t-1}$, $|r_t|$ & Recent return move and instantaneous shock magnitude. \\
+Realised vol. & \code{vol\_5}, \code{vol\_20}, \code{vol\_60} & Rolling std of $r$ over 5, 20, 60 days & Backward-looking market agitation over short, medium, and quarterly horizons. \\
+Intraday range & \code{range} & $(\text{High}_t - \text{Low}_t) / \text{Close}_t$ & Intraday S\&P~500 price dispersion proxy. \\
+Implied vol. & \code{VIX}, \code{VIX\_range} & $\text{VIX Close}_t$, $(\text{High}-\text{Low})/\text{Close}$ & Forward-looking option-implied volatility and intraday vol-of-vol. \\
+\bottomrule
+\end{tabularx}
+\caption{Input features built in \code{02\_eda\_processing.ipynb} to forecast the 1\,\% quantile of $r_{t+1}$.}
+\label{tab:features}
+\end{table}
+
+\textbf{Key EDA stylized facts:} Daily S\&P~500 log-returns have a mean of $0.023\,\%$, a standard deviation of $1.21\,\%$, negative skewness ($-0.36$: large drops occur more often than large rallies), and an excess kurtosis of \textbf{10.84} ($\gg 0$, heavy fat tails). The empirical 1\,\% quantile is \textbf{$-3.46\,\%$} versus \textbf{$-2.79\,\%$} for a normal distribution, disqualifying a Gaussian VaR baseline. Moreover, the autocorrelation function (ACF) of $r_t$ is essentially flat around 0, while the ACF of $|r_t|$ remains near $0.30$ even at lag 40 (volatility clustering). Finally, VIX OHLC columns showed correlations above $0.98$ (justifying keeping only \code{VIX} and \code{VIX\_range}), and volatility features remain strongly correlated with one another (up to $0.87$), motivating $L_1$ regularisation and ablation testing.
+
+\subsection{Chronological Split and Leakage Prevention}
+
+Because financial returns form a time series, random splitting (\code{train\_test\_split}) and standard \code{KFold} are strictly excluded: they would train on future crises to predict past years. We instead use a \textbf{date-based chronological split} (\code{03\_baseline.ipynb}, \code{04\_ml\_models.ipynb}):
+\begin{itemize}
+  \item \textbf{Development set (2000--2019):} Used for all model fitting, hyperparameter tuning, and feature ablation via 5-fold \code{TimeSeriesSplit}. We deliberately avoided a single fixed 2016--2019 validation slice because 2016--2019 contained no major crisis; \code{TimeSeriesSplit} evaluates across multiple past regimes (including 2008 and 2011).
+  \item \textbf{Test set (2020--Nov.\ 2026):} \textbf{1,731 trading days}, kept completely untouched until final evaluation. Cutting at January 2020 (rather than an 80/20 split starting in July 2021) guarantees that the test set includes two major stress regimes---the 2020 COVID-19 crash and the 2022 monetary tightening shock---while comfortably exceeding the 250-day Basel backtesting minimum.
+\end{itemize}
+
+To eliminate any preprocessing leakage, \code{StandardScaler()} is wrapped inside a scikit-learn \code{Pipeline} so means and standard deviations are fitted strictly on each training fold. For the historical baseline, \code{df["r"].rolling(250).quantile(0.01)} followed by \code{.shift(1)} is computed on the full series before slicing \code{.loc["2020":]}: this enforces the real-world 1-day lag (morning VaR uses only data up to $t-1$) without losing the first 250 days of 2020 (and the COVID crash). All random seeds are fixed (\code{random\_state=42}).
+
+\subsection{Implementation and Hyperparameter Tuning}
+
+In \code{04\_ml\_models.ipynb}, both ML models are tuned on \code{X\_dev, y\_dev} with \code{GridSearchCV} using \code{TimeSeriesSplit(n\_splits=5)} and \code{make\_scorer(mean\_pinball\_loss, alpha=0.01, greater\_is\_better=False)}:
+\begin{itemize}
+  \item \textbf{Linear Quantile Regression:} \code{model\_\_alpha} tuned over $\{0, 10^{-4}, 5\cdot 10^{-4}, 10^{-3}, 2\cdot 10^{-3}, 5\cdot 10^{-3}, 10^{-2}, 2\cdot 10^{-2}, 5\cdot 10^{-2}\}$. Best value for all 9 features: \code{alpha = 0.001} (CV pinball loss $0.000336$, CV violation rate $1.16\,\%$). For the 2-feature VIX-only specification: \code{alpha = 0.0} (CV pinball loss $0.000326$, CV violation rate $1.40\,\%$).
+  \item \textbf{Gradient Boosting Quantile:} Tuned over \code{n\_estimators} $\in \{50, 100, 200\}$, \code{max\_depth} $\in \{2, 3\}$, \code{learning\_rate} $\in \{0.03, 0.05, 0.1\}$, and \code{min\_samples\_leaf} $\in \{20, 50\}$ to prevent trees from overfitting rare 1\,\% crash days. Best parameters: \code{n\_estimators=200, max\_depth=2, learning\_rate=0.03, min\_samples\_leaf=50} (CV pinball loss $0.000417$, CV violation rate $1.91\,\%$).
+\end{itemize}
+
+% =====================================================================
+\section{Results}
+
+\subsection{Feature Importance and Ablation Study (Development CV)}
+
+Inspecting the standardised coefficients of the $L_1$-regularised Linear QR model reveals a striking sparsity pattern: \code{VIX} ($-0.0109$) and \code{VIX\_range} ($-0.0037$) dominate, followed modestly by \code{range} ($-0.0009$) and \code{vol\_5} ($-0.0008$). The $L_1$ penalty sets \code{vol\_20}, \code{vol\_60}, \code{r}, and \code{r\_lag1} to exactly \textbf{0.0000}: slow rolling volatilities are redundant once forward-looking implied volatility is included, and past returns do not predict direction. Similarly, in Gradient Boosting, \code{VIX} accounts for $46.8\,\%$ of feature importance, ahead of \code{vol\_20} ($21.8\,\%$) and \code{range} ($8.4\,\%$).
+
+\begin{table}[H]
+\centering
+\small
+\rowcolors{2}{gray!6}{white}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{Feature Subset (Linear QR, 5-Fold TimeSeriesSplit)} & \textbf{Best $\alpha$ ($L_1$)} & \textbf{CV Pinball Loss} & \textbf{CV Violation Rate (\%)} \\
+\midrule
+All 9 features & 0.0010 & 0.000336 & \textbf{1.16} \\
+Volatility only (6 features) & 0.0010 & 0.000331 & 1.30 \\
+Realised only --- no VIX (7 features) & 0.0001 & 0.000365 & 1.55 \\
+\textbf{VIX only (\code{VIX}, \code{VIX\_range})} & 0.0000 & \textbf{0.000326} & 1.40 \\
+$L_1$-selected top 4 (\code{VIX, VIX\_range, range, vol\_5}) & 0.0010 & 0.000332 & 1.30 \\
+\bottomrule
+\end{tabular}
+\caption{Development-set feature ablation study (\code{04\_ml\_models.ipynb}). Removing VIX degrades CV pinball loss from $0.000336$ to $0.000365$, confirming implied volatility carries the main predictive signal.}
+\label{tab:ablation}
+\end{table}
+
+\subsection{Out-of-Sample Performance and Market-Regime Breakdown (Test 2020--2026)}
+
+We evaluate the selected models once on the untouched 2020--2026 test set (1,731 trading days, where the theoretical 1\,\% target corresponds to $17.3$ violations and a 95\,\% binomial acceptance band of roughly 10--26 violations, i.e., $0.58\,\%$--$1.50\,\%$). Table~\ref{tab:regimes} reports overall pinball loss and violation rates broken down by market regime.
+
+\begin{table}[H]
+\centering
+\small
+\rowcolors{2}{gray!6}{white}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+\textbf{Model} & \textbf{Pinball Loss} & \textbf{Full Test} & \textbf{Calm} & \textbf{Rate Shock} & \textbf{COVID} & \textbf{March} \\
+ & \textbf{(vs.\ Baseline)} & \textbf{2020--26} & \textbf{2023--26} & \textbf{2022} & \textbf{Feb--Apr 20} & \textbf{2020} \\
+\midrule
+Historical simulation (250d) & 0.000605 (---) & 1.96\,\% (34) & 1.54\,\% & 3.98\,\% & 12.90\,\% & 22.73\,\% \\
+\textbf{Linear QR (All 9 features)} & \textbf{0.000404 ($-$33.3\,\%)} & 1.21\,\% (21) & \textbf{1.13\,\%} & \textbf{1.20\,\%} & 8.06\,\% & 13.64\,\% \\
+\textbf{Linear QR (VIX only)} & 0.000406 ($-$32.9\,\%) & \textbf{1.16\,\% (20)} & 1.23\,\% & \textbf{1.20\,\%} & \textbf{4.84\,\%} & \textbf{9.09\,\%} \\
+Gradient Boosting (Quantile) & 0.000427 ($-$29.5\,\%) & 1.62\,\% (28) & 1.33\,\% & 1.59\,\% & 9.68\,\% & 13.64\,\% \\
+\bottomrule
+\end{tabular}
+\caption{Out-of-sample pinball loss and violation rates (\%) by market regime on the 2020--2026 test set (1,731 days; total violation count in parentheses). Theoretical target is $1.00\,\%$.}
+\label{tab:regimes}
+\end{table}
+
+All three ML models easily beat the 5\,\% pinball-loss reduction target (cutting loss by $29.5\,\%$ to $33.3\,\%$). More importantly, look at the regime breakdown: during the 2022 rate shock, Historical Simulation breached on $3.98\,\%$ of days, whereas both Linear QR models stayed right at $1.20\,\%$. In March 2020, Historical Simulation suffered $22.73\,\%$ violations (nearly 1 day in 4), while \code{Linear QR (VIX only)} cut this by more than half to $9.09\,\%$ ($4.84\,\%$ across Feb--Apr 2020). Figure~\ref{fig:covid} visualises this divergence directly during the 2020 shock.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.95\linewidth]{ml_covid_2020.png}
+  \caption{2020 COVID-19 shock (\code{04\_ml\_models.ipynb}): 250-day Historical Simulation stays nearly flat as losses cascade in March 2020, whereas VIX-conditioned Linear Quantile Regression immediately widens its risk envelope.}
+  \label{fig:covid}
+\end{figure}
+
+\subsection{Formal Regulatory Backtesting: Kupiec, Christoffersen and Basel Traffic Light}
+
+In \code{05\_advanced\_models.ipynb}, we submit all four models to the three standard regulatory backtests at the 5\,\% significance level (Table~\ref{tab:backtest}):
+\begin{itemize}
+  \item \textbf{Kupiec (1995) Proportion of Failures ($LR_{uc} \sim \chi^2_1$):} Tests whether the observed violation rate is statistically compatible with $1.00\,\%$. Historical simulation is strongly rejected ($LR_{uc} = 12.69, p = 0.0004$: 34 violations vs.\ 17.3 expected). Gradient Boosting is also rejected ($LR_{uc} = 5.62, p = 0.0178$, 28 violations). Both Linear QR models pass comfortably ($p = 0.3884$ for 9 features; $p = 0.5260$ for VIX-only).
+  \item \textbf{Christoffersen (1998) Independence ($LR_{ind} \sim \chi^2_1$) \& Joint Conditional Coverage ($LR_{cc} = LR_{uc} + LR_{ind} \sim \chi^2_2$):} Directly tests our core problem statement---whether a breach today makes a breach tomorrow more likely ($\pi_{11} > \pi_{01}$). For Historical Simulation, $\pi_{01} = 1.71\,\%$ jumps almost ninefold to $\pi_{11} = 15.15\,\%$ (5 consecutive breach pairs), leading to overwhelming rejection ($p_{\text{ind}} = 0.0003$, $p_{\text{cc}} = 0.0000$). Both Linear QR models record only 1 consecutive pair and pass both independence ($p_{\text{ind}} = 0.2546$ / $0.2282$) and the joint test ($p_{\text{cc}} = 0.3602$ / $0.3957$). Gradient Boosting barely survives independence ($p_{\text{ind}} = 0.0821$) but is rejected by the joint test ($p_{\text{cc}} = 0.0133$).
+  \item \textbf{Rolling 250-Day Basel Traffic Light:} Over rolling 250-day windows (Green: 0--4 breaches, Yellow: 5--9, Red: $\ge 10$, Figure~\ref{fig:basel}), Historical Simulation peaks at \textbf{11 violations (Red zone)} and spends only $57.8\,\%$ of days in Green ($11.7\,\%$ in Red). Gradient Boosting also enters the \textbf{Red zone} (10 violations, $1.1\,\%$ Red days). Neither Linear QR model ever enters the Red zone ($0.0\,\%$ Red days): the 9-feature model stays in Green $91.9\,\%$ of the time (peak 7), while VIX-only achieves the lowest worst-case peak (6 violations, $85.6\,\%$ Green).
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\footnotesize
+\rowcolors{2}{gray!6}{white}
+\begin{tabular}{@{}lccccccccc@{}}
+\toprule
+\textbf{Model} & \textbf{Kupiec} & \textbf{Kupiec} & \textbf{$\pi_{01}$ / $\pi_{11}$} & \textbf{Christ.} & \textbf{Joint} & \textbf{Basel Max} & \textbf{Basel} & \textbf{\% Days} \\
+ & \textbf{$p$-val} & \textbf{Status} & \textbf{(\%)} & \textbf{$p_{\text{ind}}$} & \textbf{$p_{\text{cc}}$} & \textbf{(250d)} & \textbf{Worst} & \textbf{G / Y / R} \\
+\midrule
+Hist.\ Sim.\ (250d) & 0.0004 & Rejected & 1.71 / 15.15 & 0.0003 & 0.0000 & 11 & Red & 57.8 / 30.5 / 11.7 \\
+Linear QR (All 9) & 0.3884 & \textbf{Passed} & 1.17 / 4.76 & 0.2546 & 0.3602 & 7 & \textbf{Yellow} & \textbf{91.9} / 8.1 / \textbf{0.0} \\
+Linear QR (VIX only) & \textbf{0.5260} & \textbf{Passed} & 1.11 / 5.00 & 0.2282 & \textbf{0.3957} & \textbf{6} & \textbf{Yellow} & 85.6 / 14.4 / \textbf{0.0} \\
+Grad.\ Boosting & 0.0178 & Rejected & 1.53 / 7.14 & 0.0821 & 0.0133 & 10 & Red & 79.1 / 19.8 / 1.1 \\
+\bottomrule
+\end{tabular}
+\caption{Summary of regulatory backtesting on the 2020--2026 test set (\code{05\_advanced\_models.ipynb}, \code{final\_summary.csv}). Significance level: 5\,\%.}
+\label{tab:backtest}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.95\linewidth]{basel_traffic_light.png}
+  \caption{Rolling 250-day violation count and Basel traffic-light zones over 2020--2026. Only the two Linear Quantile Regression models stay completely out of the Red zone ($\ge 10$ violations).}
+  \label{fig:basel}
+\end{figure}
+
+\subsection{Shock Reactivity and Post-Crisis Normalisation Speed}
+
+To measure the exact lag mechanism behind Historical Simulation's failure, we track two delays around the COVID-19 shock starting 24 February 2020 (Table~\ref{tab:reactivity} and Figure~\ref{fig:reactivity}): (1) \textbf{Adjustment delay:} trading days required for VaR to reach $-5\,\%$; and (2) \textbf{Recovery delay:} trading days after the crisis peak required for VaR to return above $-3\,\%$ (thresholds chosen as a clean comparative convention).
+
+\begin{table}[H]
+\centering
+\small
+\rowcolors{2}{gray!6}{white}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\textbf{Model} & \textbf{Pre-Crisis VaR} & \textbf{Peak VaR} & \textbf{Peak Date} & \textbf{Days to Reach} & \textbf{Days Back} \\
+ & \textbf{(21 Feb 2020)} & \textbf{(\%)} & & \textbf{$-5\,\%$ (React)} & \textbf{Above $-3\,\%$ (Norm.)} \\
+\midrule
+Historical simulation (250d) & $-2.54\,\%$ & $-6.64\,\%$ & 2020-03-19 & 16 & 309 \\
+Linear QR (All 9 features) & $-2.52\,\%$ & $-13.75\,\%$ & 2020-03-16 & \textbf{1} & 99 \\
+Linear QR (VIX only) & $-2.59\,\%$ & $-13.83\,\%$ & 2020-03-16 & \textbf{1} & 99 \\
+Gradient Boosting (Quantile) & $-2.56\,\%$ & $-8.87\,\%$ & 2020-03-13 & \textbf{1} & \textbf{88} \\
+\bottomrule
+\end{tabular}
+\caption{Crisis reactivity and post-crisis normalisation around the 2020 COVID-19 shock (\code{reactivity.csv}).}
+\label{tab:reactivity}
+\end{table}
+
+All four models start at virtually the same pre-crisis VaR on 21 February 2020 ($-2.52\,\%$ to $-2.59\,\%$). Once the shock hits on 24 February, the three volatility-conditioned models cross $-5\,\%$ in \textbf{1 trading day}, whereas Historical Simulation takes \textbf{16 trading days}---and even then peaks at only $-6.64\,\%$, compared to $-13.8\,\%$ for Linear QR. Notice also why Gradient Boosting fails during the crash: despite reacting in 1 day, its piecewise-constant tree leaves cap its peak VaR at $-8.87\,\%$, leaving it exposed to the $-12\,\%$ single-day drop in March 2020. After the peak, Historical Simulation remains stuck below $-3\,\%$ for \textbf{309 trading days} (over a full year of unnecessary capital lock-up), whereas Linear QR normalises in \textbf{99 days}.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.95\linewidth]{reactivity_2020_2021.png}
+  \caption{VaR trajectories across 2020--2021 illustrating both the 16-day adjustment lag and the 309-day post-crisis memory overhang of 250-day Historical Simulation versus Linear QR.}
+  \label{fig:reactivity}
+\end{figure}
+
+% =====================================================================
+\section{Discussion and Conclusion}
+
+\subsection{Answering the Research Question}
+
+Our experimental results give a clear, nuanced answer to our problem statement: \textbf{yes, a quantile-regression model conditioned on current volatility corrects both the crisis lag and the post-crisis overhang of historical simulation---but the gain comes primarily from the right feature (VIX) combined with a linear extrapolating model, not from algorithmic complexity.}
+
+Specifically, across our four sub-questions:
+\begin{enumerate}
+  \item \textbf{Crisis reactivity:} Linear QR cuts reaction time from 16 days to 1 day, reduces March 2020 violations from $22.73\,\%$ to $9.09\,\%$ (VIX-only), and eliminates statistically significant violation clustering (Christoffersen $p = 0.23$--$0.25$ vs.\ $0.0003$).
+  \item \textbf{Post-crisis adjustment:} Linear QR normalises back above $-3\,\%$ in 99 trading days instead of 309 days, freeing capital roughly three times faster once volatility recedes.
+  \item \textbf{Feature contribution:} Forward-looking implied volatility (\code{VIX} and \code{VIX\_range}) carries almost the entire signal. Adding 7 realised return/volatility features barely changes test pinball loss ($0.000404$ vs.\ $0.000406$), while removing VIX degrades CV pinball loss noticeably ($0.000365$).
+  \item \textbf{Linear vs.\ non-linear models:} Given the exact same features, \textbf{Linear Quantile Regression decisively outperforms Quantile Gradient Boosting}. Tree ensembles suffer from two structural handicaps at $\alpha = 0.01$: high variance on rare tail observations and inability to extrapolate beyond training-set volatility ceilings (capping peak COVID VaR at $-8.87\,\%$ vs.\ $-13.8\,\%$, causing Kupiec rejection and a Basel Red zone breach).
+\end{enumerate}
+
+\subsection{Limitations and Future Work}
+
+Several limitations must be kept in mind when interpreting these findings:
+\begin{itemize}
+  \item \textbf{Statistical power of independence tests:} Because both Linear QR models record only $n_{11} = 1$ consecutive violation pair over 1,731 days, Christoffersen's test has low power---failing to reject independence is not identical to proving strict independence.
+  \item \textbf{Single-asset scope \& VIX availability:} Our study covers the S\&P~500, which benefits from a deeply liquid option-implied volatility index (VIX). Extending the model to illiquid equities, credit portfolios, or emerging markets without a VIX equivalent would require relying on realised volatility or cross-asset proxies.
+  \item \textbf{1-day VaR vs.\ 10-day Expected Shortfall:} Basel~III has shifted market-risk capital from 99\,\% VaR to 97.5\,\% Expected Shortfall (ES) over longer liquidity horizons, because VaR ignores loss severity beyond the threshold. Extending our linear quantile framework to joint VaR/ES estimation (or comparing against GARCH/CAViaR benchmarks and regularised quantile neural networks) is a natural next step.
+\end{itemize}
+
+\subsection{Conclusion}
+
+By enforcing strict chronological validation, leak-free pipelines, asymmetric pinball loss, and formal regulatory backtesting, this project demonstrates that a simple, transparent \textbf{Linear Quantile Regression conditioned on VIX} outperforms both industry-standard 250-day historical simulation and non-linear Gradient Boosting. In extreme tail-risk forecasting, domain-grounded features and linear extrapolation matter far more than model complexity.
+
+% =====================================================================
+\section*{References}
+\begin{small}
+\begin{itemize}[leftmargin=1.2em]
+  \item Amjad, R., Hassan, A., \& Ahmed, Z. (2026). Neural and econometric forecasting of market risk: A comparative Value-at-Risk and Expected-Shortfall analysis across global equity markets. \emph{Risks}, 14, 228.
+  \item Cheng, X. (2024). A comprehensive study of feature selection techniques in machine learning models. \emph{Insights in Computer, Signals and Systems}, 1(1).
+  \item Christoffersen, P. (1998). Evaluating interval forecasts. \emph{International Economic Review}, 39(4), 841--862.
+  \item Chronopoulos, I., Raftapostolos, A., \& Kapetanios, G. (2023). Forecasting Value-at-Risk using deep neural network quantile regression. \emph{Journal of Financial Econometrics}, 1--34.
+  \item Engle, R.\,F., \& Manganelli, S. (2001). \emph{Value at risk models in finance} (Working Paper No.~75). European Central Bank.
+  \item Engle, R.\,F., \& Manganelli, S. (2004). CAViaR: Conditional autoregressive value at risk by regression quantiles. \emph{Journal of Business \& Economic Statistics}, 22(4), 367--381.
+  \item Kupiec, P. (1995). Techniques for verifying the accuracy of risk measurement models. \emph{Journal of Derivatives}, 3(2), 73--84.
+  \item Petneházi, G. (2021). Quantile convolutional neural networks for Value at Risk forecasting. \emph{Machine Learning with Applications}, 6, 100096.
+  \item Qiu, Z., Lazar, E., \& Nakata, K. (2024). VaR and ES forecasting via recurrent neural network-based stateful models. \emph{International Review of Financial Analysis}, 92, 103102.
+  \item Vo, M. (2026). Deep quantile forecasting: Evaluating advanced neural networks for multi-horizon Value-at-Risk. \emph{International Journal of Financial Studies}, 14, 218.
+  \item Zhang, Y., \& Nadarajah, S. (2017). A review of backtesting for value at risk. \emph{Communications in Statistics -- Theory and Methods}, 1--24.
+\end{itemize}
+\end{small}
+
+\end{document}
